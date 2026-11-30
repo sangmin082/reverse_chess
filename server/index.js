@@ -1,9 +1,10 @@
 // 리버스 체스 — 2인용 온라인 대전 릴레이 서버
+// 리버스 틱택토 등 다른 게임도 game 값으로 방을 구분해 함께 쓴다.
 //
 // 프로토콜 (JSON over WebSocket)
 //   클라이언트 → 서버
-//     {"type":"create"}                 방 생성
-//     {"type":"join","code":"ABC123"}   방 입장
+//     {"type":"create","game":"chess"}                 방 생성 (game 생략 시 "chess")
+//     {"type":"join","code":"ABC123","game":"chess"}   방 입장 — 같은 game의 방에만 들어갈 수 있다
 //     {"type":"move","move":{...}}      무브 릴레이 (서버는 내용을 해석하지 않음)
 //   서버 → 클라이언트
 //     {"type":"room","code":"ABC123","player":0}   방 생성 완료 (방장 = 0)
@@ -24,7 +25,7 @@ const PRIVACY_HTML = fs.readFileSync(path.join(__dirname, 'privacy.html'), 'utf8
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const CODE_LENGTH = 6;
 
-/** code → { sockets: [creator, joiner|null], started: boolean } */
+/** code → { sockets: [creator, joiner|null], started: boolean, game: string } */
 const rooms = new Map();
 
 function generateCode() {
@@ -35,6 +36,12 @@ function generateCode() {
     ).join('');
   } while (rooms.has(code));
   return code;
+}
+
+// 구버전 체스 앱은 game을 보내지 않으므로 기본값은 chess
+function gameOf(msg) {
+  const game = typeof msg.game === 'string' ? msg.game.trim() : '';
+  return game || 'chess';
 }
 
 function send(ws, message) {
@@ -79,7 +86,7 @@ wss.on('connection', (ws) => {
       case 'create': {
         if (ws.roomCode) return send(ws, { type: 'error', reason: 'already_in_room', message: '이미 방에 있습니다.' });
         const code = generateCode();
-        rooms.set(code, { sockets: [ws, null], started: false });
+        rooms.set(code, { sockets: [ws, null], started: false, game: gameOf(msg) });
         ws.roomCode = code;
         send(ws, { type: 'room', code, player: 0 });
         break;
@@ -89,7 +96,10 @@ wss.on('connection', (ws) => {
         if (ws.roomCode) return send(ws, { type: 'error', reason: 'already_in_room', message: '이미 방에 있습니다.' });
         const code = String(msg.code || '').toUpperCase().trim();
         const room = rooms.get(code);
-        if (!room) return send(ws, { type: 'error', reason: 'room_not_found', message: '존재하지 않는 방 코드입니다.' });
+        // 다른 게임의 방 코드는 없는 방으로 취급한다
+        if (!room || room.game !== gameOf(msg)) {
+          return send(ws, { type: 'error', reason: 'room_not_found', message: '존재하지 않는 방 코드입니다.' });
+        }
         if (room.sockets[1]) return send(ws, { type: 'error', reason: 'room_full', message: '방이 가득 찼습니다.' });
         room.sockets[1] = ws;
         room.started = true;

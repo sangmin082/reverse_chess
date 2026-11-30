@@ -85,6 +85,39 @@ async function main() {
     assert(leftMsg.type === 'left', '상대 퇴장 알림');
     host.close();
 
+    // 6) 게임별 방 구분: 틱택토 방은 틱택토에서만, 체스(game 생략) 방은 체스에서만 입장
+    const tttHost = await connect();
+    tttHost.send(JSON.stringify({ type: 'create', game: 'tictactoe' }));
+    const tttRoom = await tttHost.next();
+    assert(tttRoom.type === 'room', '틱택토 방 생성');
+
+    const chessGuest = await connect();
+    chessGuest.send(JSON.stringify({ type: 'join', code: tttRoom.code }));
+    const wrongGame = await chessGuest.next();
+    assert(wrongGame.type === 'error' && wrongGame.reason === 'room_not_found', '체스 앱으로 틱택토 방 입장 거부');
+    chessGuest.close();
+
+    const tttGuest = await connect();
+    tttGuest.send(JSON.stringify({ type: 'join', code: tttRoom.code, game: 'tictactoe' }));
+    assert((await tttGuest.next()).type === 'joined', '틱택토 앱으로 틱택토 방 입장');
+    await tttHost.next();
+    await tttGuest.next();
+    tttHost.send(JSON.stringify({ type: 'move', move: { cell: 5 } }));
+    const tttMove = await tttGuest.next();
+    assert(tttMove.type === 'move' && tttMove.move.cell === 5, '틱택토 수 릴레이');
+    tttGuest.close();
+    tttHost.close();
+
+    const chessHost = await connect();
+    chessHost.send(JSON.stringify({ type: 'create' }));
+    const chessRoom = await chessHost.next();
+    const tttStranger = await connect();
+    tttStranger.send(JSON.stringify({ type: 'join', code: chessRoom.code, game: 'tictactoe' }));
+    const wrongGame2 = await tttStranger.next();
+    assert(wrongGame2.type === 'error' && wrongGame2.reason === 'room_not_found', '틱택토 앱으로 체스 방 입장 거부');
+    tttStranger.close();
+    chessHost.close();
+
     console.log('\n모든 테스트 통과 ✅');
   } finally {
     server.kill();
